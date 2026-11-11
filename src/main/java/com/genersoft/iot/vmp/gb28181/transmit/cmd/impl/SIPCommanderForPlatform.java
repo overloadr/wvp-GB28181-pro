@@ -548,7 +548,7 @@ public class SIPCommanderForPlatform implements ISIPCommanderForPlatform {
                 .append("<SN>" + (int) ((Math.random() * 9 + 1) * 100000) + "</SN>\r\n")
                 .append("<DeviceID>" + platform.getDeviceGBId() + "</DeviceID>\r\n")
                 .append("<SumNum>1</SumNum>\r\n")
-                .append("<DeviceList Num=\" " + channels.size() + " \">\r\n");
+                .append("<DeviceList Num=\"" + channels.size() + "\">\r\n");
         if (!channels.isEmpty()) {
             for (CommonGBChannel channel : channels) {
                catalogXml.append(channel.encode(type, platform.getDeviceGBId()));
