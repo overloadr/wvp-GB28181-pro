@@ -61,7 +61,7 @@ public interface PlatformChannelMapper {
     @Select(" SELECT wp.* from wvp_platform_channel pgc " +
             " left join wvp_device_channel dc on dc.id = pgc.device_channel_id " +
             " left join  wvp_platform wp on wp.id = pgc.platform_id" +
-            " WHERE  dc.channel_type = 0 and dc.device_id=#{channelId}")
+            " WHERE  dc.channel_type = 0 and (dc.device_id=#{channelId} or dc.gb_device_id=#{channelId})")
     List<Platform> queryParentPlatformByChannelId(@Param("channelId") String channelId);
 
     @Select("<script>" +

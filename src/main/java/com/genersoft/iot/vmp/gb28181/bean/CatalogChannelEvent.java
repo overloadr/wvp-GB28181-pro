@@ -21,7 +21,7 @@ public class CatalogChannelEvent extends DeviceChannel{
         Element eventElement = element.element("Event");
         CatalogChannelEvent catalogChannelEvent = new CatalogChannelEvent();
         if (eventElement != null) {
-            catalogChannelEvent.setEvent(eventElement.getText());
+            catalogChannelEvent.setEvent(eventElement.getTextTrim());
         }else {
             catalogChannelEvent.setEvent(CatalogEvent.ADD);
         }

@@ -66,6 +66,7 @@ public interface DeviceChannelMapper {
             ", port=#{port}" +
             ", password=#{password}" +
             ", status=#{status}" +
+            ", gb_status=coalesce(#{status}, gb_status)" +
             ", longitude=#{longitude}" +
             ", latitude=#{latitude}" +
             ", ptz_type=#{ptzType}" +
@@ -196,7 +197,7 @@ public interface DeviceChannelMapper {
     List<ChannelReduce> queryChannelListInAll(@Param("query") String query, @Param("online") Boolean online, @Param("hasSubChannel") Boolean hasSubChannel, @Param("platformId") String platformId, @Param("catalogId") String catalogId);
 
 
-    @Update(value = {"UPDATE wvp_device_channel SET status='OFF' WHERE id=#{id}"})
+    @Update(value = {"UPDATE wvp_device_channel SET status='OFF', gb_status='OFF' WHERE id=#{id}"})
     void offline(@Param("id") int id);
 
     @InsertProvider(type = MysqlChannelUpsertProvider.class, method = "batchUpsert", databaseId = "mysql")
@@ -224,7 +225,7 @@ public interface DeviceChannelMapper {
     int batchAdd(@Param("addChannels") List<DeviceChannel> addChannels);
 
 
-    @Update(value = {"UPDATE wvp_device_channel SET status='ON' WHERE id=#{id}"})
+    @Update(value = {"UPDATE wvp_device_channel SET status='ON', gb_status='ON' WHERE id=#{id}"})
     void online(@Param("id") int id);
 
     @Update({"<script>" +
@@ -352,7 +353,7 @@ public interface DeviceChannelMapper {
 
     @Update({"<script>" +
             "<foreach collection='channels' item='item' separator=';'>" +
-            "UPDATE wvp_device_channel SET status=#{item.status} WHERE data_type = #{item.dataType} and device_id=#{item.deviceId}" +
+            "UPDATE wvp_device_channel SET status=#{item.status}, gb_status=coalesce(#{item.status}, gb_status) WHERE data_type = #{item.dataType} and device_id=#{item.deviceId}" +
             "</foreach>" +
             "</script>"})
     int batchUpdateStatus(List<DeviceChannel> channels);
@@ -511,7 +512,7 @@ public interface DeviceChannelMapper {
             " </script>"})
     void changeAudio(@Param("channelId") int channelId, @Param("audio") boolean audio);
 
-    @Update("UPDATE wvp_device_channel SET status=#{status} WHERE data_type=#{dataType} and data_device_id=#{dataDeviceId} AND device_id=#{deviceId}")
+    @Update("UPDATE wvp_device_channel SET status=#{status}, gb_status=#{status} WHERE data_type=#{dataType} and data_device_id=#{dataDeviceId} AND device_id=#{deviceId}")
     @Options(useGeneratedKeys = true, keyProperty = "id", keyColumn = "id")
     void updateStatus(DeviceChannel channel);
 
@@ -541,6 +542,7 @@ public interface DeviceChannelMapper {
             ", port=#{port}" +
             ", password=#{password}" +
             ", status=#{status}" +
+            ", gb_status=coalesce(#{status}, gb_status)" +
             ", longitude=#{longitude}" +
             ", latitude=#{latitude}" +
             ", ptz_type=#{ptzType}" +
@@ -618,11 +620,11 @@ public interface DeviceChannelMapper {
             " </script>"})
     DeviceChannel getOneBySourceChannelId(@Param("dataDeviceId") int dataDeviceId, @Param("channelId") String channelId);
 
-    @Update(value = {"UPDATE wvp_device_channel SET status = 'OFF' WHERE data_type = 1 and data_device_id=#{deviceId}"})
+    @Update(value = {"UPDATE wvp_device_channel SET status = 'OFF', gb_status = 'OFF' WHERE data_type = 1 and data_device_id=#{deviceId}"})
     void offlineByDeviceId(@Param("deviceId") int deviceId);
 
     @Update(value = {"<script>" +
-            "UPDATE wvp_device_channel SET status = 'OFF' WHERE data_type = 1 and data_device_id in " +
+            "UPDATE wvp_device_channel SET status = 'OFF', gb_status = 'OFF' WHERE data_type = 1 and data_device_id in " +
             " <foreach item='item' index='index' collection='deviceList' open='(' separator=',' close=')'> #{item.id} </foreach>" +
             " </script>"})
     void offlineByDeviceIds(List<Device> deviceList);

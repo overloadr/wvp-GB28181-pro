@@ -42,7 +42,7 @@ public class DeviceChannelProvider {
                 " coalesce(dc.gb_ip_address, dc.ip_address) as ip_address,\n" +
                 " coalesce(dc.gb_port, dc.port) as port,\n" +
                 " coalesce(dc.gb_password, dc.password) as password,\n" +
-                " coalesce(dc.gb_status, dc.status) as status,\n" +
+                " CASE WHEN dc.status = 'ON' OR dc.gb_status = 'ON' THEN 'ON' ELSE coalesce(dc.gb_status, dc.status, 'OFF') END as status,\n" +
                 " coalesce(dc.gb_longitude, dc.longitude) as longitude,\n" +
                 " coalesce(dc.gb_latitude, dc.latitude) as latitude,\n" +
                 " coalesce(dc.gb_ptz_type, dc.ptz_type) as ptz_type,\n" +
@@ -90,10 +90,10 @@ public class DeviceChannelProvider {
             sqlBuild.append(" AND dc.stream_id IS NOT NULL");
         }
         if (params.get("online") != null && (Boolean)params.get("online")) {
-            sqlBuild.append(" AND coalesce(gb_status, status) = 'ON'");
+            sqlBuild.append(" AND (dc.status = 'ON' OR dc.gb_status = 'ON')");
         }
         if (params.get("online") != null && !(Boolean)params.get("online")) {
-            sqlBuild.append(" AND coalesce(gb_status, status) = 'OFF'");
+            sqlBuild.append(" AND coalesce(dc.status, 'OFF') <> 'ON' AND coalesce(dc.gb_status, 'OFF') <> 'ON'");
         }
         if (params.get("hasSubChannel") != null && (Boolean)params.get("hasSubChannel")) {
             sqlBuild.append(" AND dc.sub_count > 0");
@@ -166,10 +166,10 @@ public class DeviceChannelProvider {
             ;
         }
         if (params.get("online") != null && (Boolean)params.get("online")) {
-            sqlBuild.append(" AND coalesce(gb_status, status) = 'ON'");
+            sqlBuild.append(" AND (dc.status = 'ON' OR dc.gb_status = 'ON')");
         }
         if (params.get("online") != null && !(Boolean)params.get("online")) {
-            sqlBuild.append(" AND coalesce(gb_status, status) = 'OFF'");
+            sqlBuild.append(" AND coalesce(dc.status, 'OFF') <> 'ON' AND coalesce(dc.gb_status, 'OFF') <> 'ON'");
         }
         if (params.get("hasCivilCode") != null && (Boolean)params.get("hasCivilCode")) {
             sqlBuild.append(" AND coalesce(gb_civil_code, civil_code) is not null");

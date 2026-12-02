@@ -293,11 +293,12 @@ public class NotifyRequestForCatalogProcessor extends SIPRequestProcessorParent 
 		}
 
 		for (Map.Entry<String, List<NotifyCatalogChannel>> entry : grouped.entrySet()) {
-			if (catalogDataManager.isSyncing(entry.getKey())) {
-				log.info("[NOTIFY] 设备 {} 正在同步中，跳过本次订阅通知", entry.getKey());
-				continue;
-			}
+			boolean syncing = catalogDataManager.isSyncing(entry.getKey());
 			for (NotifyCatalogChannel notifyCatalogChannel : entry.getValue()) {
+					if (syncing && notifyCatalogChannel.getType() != NotifyCatalogChannel.Type.STATUS_CHANGED) {
+						log.info("[NOTIFY] 设备 {} 正在同步中，跳过本次订阅通知 {}", entry.getKey(), notifyCatalogChannel.getType());
+						continue;
+					}
 					try {
 						switch (notifyCatalogChannel.getType()) {
 							case STATUS_CHANGED:

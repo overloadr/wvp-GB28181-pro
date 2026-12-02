@@ -330,8 +330,13 @@ public class DeviceServiceImpl implements IDeviceService {
             if(device.getStreamMode() == null) {
                 device.setStreamMode("TCP-PASSIVE");
             }
+            preparePlatformCatalogSubscribe(device);
             deviceMapper.add(device);
             redisCatchStorage.updateDevice(device);
+            if (device.getSubscribeCycleForCatalog() > 0
+                    && !subscribeTaskRunner.containsKey(SubscribeTaskForCatalog.getKey(device))) {
+                addCatalogSubscribe(device, null);
+            }
             try {
                 commander.deviceInfoQuery(device, null);
                 commander.deviceConfigQuery(device, null, BasicParam.class, null);
@@ -352,6 +357,7 @@ public class DeviceServiceImpl implements IDeviceService {
             if(!deviceInDb.isOnLine()){
                 device.setOnLine(true);
                 device.setCreateTime(now);
+                boolean refreshPlatformCatalog = preparePlatformCatalogSubscribe(device);
                 deviceMapper.update(device);
                 redisCatchStorage.updateDevice(device);
                 if (userSetting.getSyncChannelOnDeviceOnline()) {
@@ -364,6 +370,10 @@ public class DeviceServiceImpl implements IDeviceService {
                     sync(device);
                 }else {
                     if (isDevice(device.getDeviceId())) {
+                        sync(device);
+                    } else if (refreshPlatformCatalog) {
+                        // 下级平台通道可能已经在线，订订阅之前的目录快照还是离线，重新拉一次
+                        log.info("[设备上线] 下级平台 {} 刷新目录，同步通道在线状态", device.getDeviceId());
                         sync(device);
                     }
                 }
@@ -475,6 +485,27 @@ public class DeviceServiceImpl implements IDeviceService {
         return code <= 199;
     }
 
+    /**
+     * 下级平台默认没有目录订阅，通道后来变在线时本级收不到通知，列表会一直显示离线。
+     * 订阅周期为 0 时套用全局配置；页面上关掉订阅会记成 -1，不再自动打开。
+     * @return 这次是否刚打开订阅，需要立刻重新同步目录
+     */
+    private boolean preparePlatformCatalogSubscribe(Device device) {
+        if (device == null || isDevice(device.getDeviceId()) || device.getSubscribeCycleForCatalog() != 0) {
+            return false;
+        }
+        int cycle = userSetting.getSubscribeCycleForCatalog();
+        if (cycle <= 0) {
+            cycle = 3600;
+        }
+        device.setSubscribeCycleForCatalog(cycle);
+        if (device.getId() > 0) {
+            updateDevice(device);
+        }
+        log.info("[目录订阅] 下级平台 {} 自动订阅目录，周期 {} 秒", device.getDeviceId(), cycle);
+        return true;
+    }
+
     // 订阅丢失检查
     @Scheduled(fixedDelay = 10, timeUnit = TimeUnit.SECONDS)
     public void lostCheckForSubscribe(){
@@ -487,9 +518,14 @@ public class DeviceServiceImpl implements IDeviceService {
             if (device == null || !device.isOnLine() || !userSetting.getServerId().equals(device.getServerId())) {
                 continue;
             }
+            boolean refreshPlatformCatalog = preparePlatformCatalogSubscribe(device);
             if (device.getSubscribeCycleForCatalog() > 0 && !subscribeTaskRunner.containsKey(SubscribeTaskForCatalog.getKey(device))) {
                 log.debug("[订阅丢失] 目录订阅， 编号： {}, 重新发起订阅", device.getDeviceId());
                 addCatalogSubscribe(device, null);
+            }
+            if (refreshPlatformCatalog) {
+                log.info("[目录订阅] 下级平台 {} 开始同步通道状态", device.getDeviceId());
+                sync(device);
             }
             if (device.getSubscribeCycleForMobilePosition() > 0 && !subscribeTaskRunner.containsKey(SubscribeTaskForMobilPosition.getKey(device))) {
                 log.debug("[订阅丢失] 移动位置订阅， 编号： {}, 重新发起订阅", device.getDeviceId());
@@ -979,6 +1015,9 @@ public class DeviceServiceImpl implements IDeviceService {
         Device device = deviceMapper.query(id);
         Assert.notNull(device, "未找到设备");
         Assert.isTrue(device.isOnLine(), "设备已离线");
+        if (cycle == 0 && device.getSubscribeCycleForCatalog() < 0) {
+            return;
+        }
         if (device.getSubscribeCycleForCatalog() == cycle) {
             return;
         }
@@ -1005,7 +1044,8 @@ public class DeviceServiceImpl implements IDeviceService {
         }else {
             // 取消订阅
             removeCatalogSubscribe(device, null);
-            device.setSubscribeCycleForCatalog(0);
+            // -1 表示页面上明确关闭。0 留给下级平台，用来套用默认目录订阅
+            device.setSubscribeCycleForCatalog(cycle > 0 ? cycle : -1);
             updateDevice(device);
         }
     }
