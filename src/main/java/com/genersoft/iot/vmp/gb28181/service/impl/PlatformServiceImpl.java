@@ -151,29 +151,29 @@ public class PlatformServiceImpl implements IPlatformService {
             }
         }
 
-        // 启动时 如果存在未过期的注册平台，则发送注销
+        // 启动时如果注册仍在有效期，用原事务刷新注册（Expires>0），不要先发 Expires=0
         List<PlatformRegisterTaskInfo> registerTaskInfoList = statusTaskRunner.getAllRegisterTaskInfo();
         if (registerTaskInfoList.isEmpty()) {
             return;
         }
+        // 刷新成功前先标离线，online() 收到 200 后再置回在线。不向上级发注销
+        platformMapper.offlineAll(userSetting.getServerId());
         for (PlatformRegisterTaskInfo taskInfo : registerTaskInfoList) {
-            log.info("[国标级联] 启动服务是发现平台注册仍在有效期，注销： {}", taskInfo.getPlatformServerId());
             Platform platform = queryPlatformByServerGBId(taskInfo.getPlatformServerId());
-            if (platform == null) {
+            if (platform == null
+                    || !platform.isEnable()
+                    || !userSetting.getServerId().equals(platform.getServerId())) {
                 statusTaskRunner.removeRegisterTask(taskInfo.getPlatformServerId());
                 continue;
             }
-            if (userSetting.getServerId().equals(platform.getServerId())) {
-                sendUnRegister(platform, taskInfo.getSipTransactionInfo());
-            }
+            log.info("[国标级联] 启动时发现平台注册仍在有效期，刷新注册： {}", taskInfo.getPlatformServerId());
+            sendRegister(platform, taskInfo.getSipTransactionInfo());
         }
-        // 启动时所有平台默认离线
-        platformMapper.offlineAll(userSetting.getServerId());
     }
-    @Scheduled(fixedDelay = 20, timeUnit = TimeUnit.SECONDS)   //每3秒执行一次
+    @Scheduled(fixedDelay = 20, timeUnit = TimeUnit.SECONDS)   //每20秒执行一次
     public void statusLostCheck(){
         // 每隔20秒检测，是否存在启用但是未注册的平台，存在则发起注册
-        // 获取所有在线并且启用的平台
+        // 注册任务还在时只补心跳，不发 Expires=0。心跳连续失败由 keepaliveExpire 自行离线
         List<Platform> platformList = platformMapper.queryServerIdsWithEnableAndServer(userSetting.getServerId());
         if (platformList.isEmpty()) {
             return;
@@ -183,17 +183,15 @@ public class PlatformServiceImpl implements IPlatformService {
                  log.debug("[国标级联] {} 正在注册，跳过丢失检测", platform.getServerGBId());
                  continue;
              }
-             if (statusTaskRunner.containsRegister(platform.getServerGBId()) && statusTaskRunner.containsKeepAlive(platform.getServerGBId())) {
+             if (statusTaskRunner.containsRegister(platform.getServerGBId())) {
+                 if (!statusTaskRunner.containsKeepAlive(platform.getServerGBId())) {
+                     log.info("[国标级联] {} 注册仍有效但心跳任务缺失，补上心跳", platform.getServerGBId());
+                     scheduleKeepalive(platform, 0);
+                 }
                  continue;
              }
-             if (statusTaskRunner.containsRegister(platform.getServerGBId())) {
-                 SipTransactionInfo transactionInfo = statusTaskRunner.getRegisterTransactionInfo(platform.getServerGBId());
-                 // 注销后出发平台离线， 如果是启用的平台，那么下次丢失检测会检测到并重新注册上线
-                 sendUnRegister(platform, transactionInfo);
-             }else {
-                 statusTaskRunner.removeKeepAliveTask(platform.getServerGBId());
-                 sendRegister(platform, null);
-             }
+             statusTaskRunner.removeKeepAliveTask(platform.getServerGBId());
+             sendRegister(platform, null);
         }
     }
 
@@ -210,6 +208,7 @@ public class PlatformServiceImpl implements IPlatformService {
             }, null);
         } catch (InvalidArgumentException | ParseException | SipException e) {
             registeringPlatforms.remove(platformId);
+            statusTaskRunner.removeRegisterTask(platformId);
             log.error("[命令发送失败] 国标级联: {}", e.getMessage());
         }
     }
@@ -257,27 +256,19 @@ public class PlatformServiceImpl implements IPlatformService {
                 platform.setAddress(getIpWithSameNetwork(platform.getAddress()));
                 platform.setServerId(userSetting.getServerId());
                 platformMapper.update(platform);
-                // 检查就平台是否注册到期，没有则注销，由本平台重新注册
+                // 接管时用原 Call-ID 刷新注册。先发 Expires=0 会让上级把已同步通道清掉
                 List<PlatformRegisterTaskInfo> taskInfoList = statusTaskRunner.getRegisterTransactionInfoByServerId(serverId);
-                boolean needUnregister = false;
                 SipTransactionInfo sipTransactionInfo = null;
                 if (!taskInfoList.isEmpty()) {
                     for (PlatformRegisterTaskInfo taskInfo : taskInfoList) {
                         if (taskInfo.getPlatformServerId().equals(platform.getServerGBId())
                                 && taskInfo.getSipTransactionInfo() != null) {
-                            needUnregister = true;
                             sipTransactionInfo = taskInfo.getSipTransactionInfo();
                             break;
                         }
                     }
                 }
-                if (needUnregister) {
-                    sendUnRegister(platform, sipTransactionInfo);
-                }else {
-                    // 开始注册
-                    // 注册成功时由程序直接调用了online方法
-                    sendRegister(platform, null);
-                }
+                sendRegister(platform, sipTransactionInfo);
             });
         });
     }
@@ -416,8 +407,18 @@ public class PlatformServiceImpl implements IPlatformService {
         platformMapper.update(platform);
         if (statusTaskRunner.containsRegister(platformInDb.getServerGBId())) {
             SipTransactionInfo transactionInfo = statusTaskRunner.getRegisterTransactionInfo(platformInDb.getServerGBId());
-            // 注销后出发平台离线， 如果是启用的平台，那么下次丢失检测会检测到并重新注册上线
-            sendUnRegister(platformInDb, transactionInfo);
+            boolean sameServerId = platform.getServerGBId() != null
+                    && platform.getServerGBId().equals(platformInDb.getServerGBId());
+            // 仍启用且国标编号未变：用原 Call-ID 刷新注册，不先注销
+            if (platform.isEnable() && sameServerId) {
+                statusTaskRunner.removeRegisterTask(platformInDb.getServerGBId());
+                sendRegister(platform, transactionInfo);
+            } else {
+                sendUnRegister(platformInDb, transactionInfo);
+                if (platform.isEnable()) {
+                    sendRegister(platform, null);
+                }
+            }
         }else if (platform.isEnable()) {
             sendRegister(platform, null);
         }
@@ -435,9 +436,10 @@ public class PlatformServiceImpl implements IPlatformService {
         });
         statusTaskRunner.addRegisterTask(registerTask);
 
-        PlatformKeepaliveTask keepaliveTask = new PlatformKeepaliveTask(platform.getServerGBId(), platform.getKeepTimeout() * 1000L,
-                this::keepaliveExpire);
-        statusTaskRunner.addKeepAliveTask(keepaliveTask);
+        // 刷新注册时如果心跳还在跑，不要重置下一次心跳的时间
+        if (!statusTaskRunner.containsKeepAlive(platform.getServerGBId())) {
+            scheduleKeepalive(platform, 0);
+        }
         platformMapper.updateStatus(platform.getId(), true, userSetting.getServerId());
 
         if (platform.getAutoPushChannel() != null && platform.getAutoPushChannel()) {
@@ -461,50 +463,47 @@ public class PlatformServiceImpl implements IPlatformService {
         Platform platform = queryPlatformByServerGBId(platformServerId);
         if (platform == null || !platform.isEnable()) {
             log.info("[国标级联] 注册到期， 上级平台编号： {}, 平台不存在或者未启用， 忽略", platformServerId);
+            statusTaskRunner.removeRegisterTask(platformServerId);
             return;
         }
+        // 用原来的 Call-ID 发 Expires=3600，不先注销
         sendRegister(platform, transactionInfo);
+    }
+
+    private void scheduleKeepalive(Platform platform, int failCount) {
+        PlatformKeepaliveTask keepaliveTask = new PlatformKeepaliveTask(platform.getServerGBId(),
+                platform.getKeepTimeout() * 1000L, this::keepaliveExpire);
+        keepaliveTask.setFailCount(failCount);
+        statusTaskRunner.addKeepAliveTask(keepaliveTask);
     }
 
     private void keepaliveExpire(String platformServerId, int failCount) {
         Platform platform = queryPlatformByServerGBId(platformServerId);
         if (platform == null || !platform.isEnable()) {
             log.info("[国标级联] 心跳到期， 上级平台编号： {}, 平台不存在或者未启用， 忽略", platformServerId);
+            statusTaskRunner.removeKeepAliveTask(platformServerId);
             return;
         }
+        // 发出时就预约下一次，应答回来之前 map 里一直有心跳任务
+        scheduleKeepalive(platform, 0);
         try {
             commanderForPlatform.keepalive(platform, eventResult -> {
-                // 心跳失败
                 if (eventResult.type != SipSubscribe.EventResultType.timeout) {
                     log.warn("[国标级联] 发送心跳收到错误，code： {}, msg: {}", eventResult.statusCode, eventResult.msg);
                 }
-
-                // 心跳超时失败
                 if (failCount < 2) {
-                    log.info("[国标级联] 心跳发送超时， 平台服务编号： {}", platformServerId);
-                    PlatformKeepaliveTask keepaliveTask = new PlatformKeepaliveTask(platform.getServerGBId(), platform.getKeepTimeout() * 1000L,
-                            this::keepaliveExpire);
-                    keepaliveTask.setFailCount(failCount + 1);
-                    statusTaskRunner.addKeepAliveTask(keepaliveTask);
-                }else {
-                    // 心跳超时三次, 不再发送心跳， 平台离线
-                    log.info("[国标级联] 心跳发送超时三次，平台离线， 平台服务编号： {}", platformServerId);
+                    log.info("[国标级联] 心跳发送失败， 平台服务编号： {}， 失败次数： {}", platformServerId, failCount + 1);
+                    scheduleKeepalive(platform, failCount + 1);
+                } else {
+                    log.info("[国标级联] 心跳发送失败三次，平台离线， 平台服务编号： {}", platformServerId);
                     offline(platform);
                 }
-            }, eventResult -> {
-                PlatformKeepaliveTask keepaliveTask = new PlatformKeepaliveTask(platform.getServerGBId(), platform.getKeepTimeout() * 1000L,
-                        this::keepaliveExpire);
-                statusTaskRunner.addKeepAliveTask(keepaliveTask);
-            });
+            }, null);
         } catch (SipException | InvalidArgumentException | ParseException e) {
             log.error("[命令发送失败] 国标级联 发送心跳: {}", e.getMessage());
             if (failCount < 2) {
-                PlatformKeepaliveTask keepaliveTask = new PlatformKeepaliveTask(platform.getServerGBId(), platform.getKeepTimeout() * 1000L,
-                        this::keepaliveExpire);
-                keepaliveTask.setFailCount(failCount + 1);
-                statusTaskRunner.addKeepAliveTask(keepaliveTask);
-            }else {
-                // 心跳超时三次, 不再发送心跳， 平台离线
+                scheduleKeepalive(platform, failCount + 1);
+            } else {
                 log.info("[国标级联] 心跳发送失败三次，平台离线， 平台服务编号： {}", platformServerId);
                 offline(platform);
             }

@@ -32,20 +32,22 @@ public class SipSubscribe {
 
     @Scheduled(fixedDelay = 200)   //每200毫秒执行
     public void execute(){
-        while (!delayQueue.isEmpty()) {
+        SipEvent take;
+        while ((take = delayQueue.poll()) != null) {
             try {
-                SipEvent take = delayQueue.take();
-                // 出现超时异常
-                if(take.getErrorEvent() != null) {
+                // 只处理仍在订阅表里的这一条，避免把未到期任务 take() 堵住
+                if (!subscribes.remove(take.getKey(), take)) {
+                    continue;
+                }
+                if (take.getErrorEvent() != null) {
                     EventResult<Object> eventResult = new EventResult<>();
                     eventResult.type = EventResultType.timeout;
                     eventResult.msg = "消息超时未回复";
                     eventResult.statusCode = -1024;
                     take.getErrorEvent().response(eventResult);
                 }
-                subscribes.remove(take.getKey());
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
+            } catch (Exception e) {
+                log.error("[SIP超时] 处理异常: {}", e.getMessage());
             }
         }
     }

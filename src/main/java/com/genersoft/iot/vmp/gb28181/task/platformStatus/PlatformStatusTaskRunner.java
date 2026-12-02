@@ -37,38 +37,42 @@ public class PlatformStatusTaskRunner {
 
     private final String prefix = "VMP_PLATFORM_STATUS";
 
-    // 订阅过期检查
+    // 到期检查只取出已经到期的任务，未到期的留在队列里，避免 take() 把调度线程堵住
     @Scheduled(fixedDelay = 500, timeUnit = TimeUnit.MILLISECONDS)
     public void expirationCheckForRegister(){
-        while (!registerDelayQueue.isEmpty()) {
-            PlatformRegisterTask take = null;
+        PlatformRegisterTask take;
+        while ((take = registerDelayQueue.poll()) != null) {
+            PlatformRegisterTask current = registerSubscribes.get(take.getPlatformServerId());
+            if (current != take) {
+                continue;
+            }
             try {
-                take = registerDelayQueue.take();
-                try {
+                // 先留在 map 里，刷新注册期间丢失检测不会当成未注册
+                take.expired();
+            } catch (Exception e) {
+                log.error("[平台注册到期] 到期处理时出现异常， 平台上级编号: {} ", take.getPlatformServerId());
+                if (registerSubscribes.get(take.getPlatformServerId()) == take) {
                     removeRegisterTask(take.getPlatformServerId());
-                    take.expired();
-                }catch (Exception e) {
-                    log.error("[平台注册到期] 到期处理时出现异常， 平台上级编号: {} ", take.getPlatformServerId());
                 }
-            } catch (InterruptedException e) {
-                log.error("[平台注册到期] ", e);
             }
         }
     }
     @Scheduled(fixedDelay = 500, timeUnit = TimeUnit.MILLISECONDS)
     public void expirationCheckForKeepalive(){
-        while (!keepaliveTaskDelayQueue.isEmpty()) {
-            PlatformKeepaliveTask take = null;
+        PlatformKeepaliveTask take;
+        while ((take = keepaliveTaskDelayQueue.poll()) != null) {
+            PlatformKeepaliveTask current = keepaliveSubscribes.get(take.getPlatformServerId());
+            if (current != take) {
+                continue;
+            }
             try {
-                take = keepaliveTaskDelayQueue.take();
-                try {
+                // 不在这里摘掉 map，由心跳回调在发出时放入下一次任务
+                take.expired();
+            } catch (Exception e) {
+                log.error("[平台心跳到期] 到期处理时出现异常， 平台上级编号: {} ", take.getPlatformServerId());
+                if (keepaliveSubscribes.get(take.getPlatformServerId()) == take) {
                     removeKeepAliveTask(take.getPlatformServerId());
-                    take.expired();
-                }catch (Exception e) {
-                    log.error("[平台心跳到期] 到期处理时出现异常， 平台上级编号: {} ", take.getPlatformServerId());
                 }
-            } catch (InterruptedException e) {
-                log.error("[平台心跳到期] ", e);
             }
         }
     }
@@ -78,7 +82,10 @@ public class PlatformStatusTaskRunner {
         if (duration.getSeconds() < 0) {
             return;
         }
-        registerSubscribes.put(task.getPlatformServerId(), task);
+        PlatformRegisterTask previous = registerSubscribes.put(task.getPlatformServerId(), task);
+        if (previous != null && previous != task) {
+            registerDelayQueue.remove(previous);
+        }
         String key = String.format("%s_%s_%s", prefix, userSetting.getServerId(), task.getPlatformServerId());
         redisTemplate.opsForValue().set(key, task.getInfo(), duration);
         registerDelayQueue.offer(task);
@@ -121,7 +128,10 @@ public class PlatformStatusTaskRunner {
         if (duration.getSeconds() < 0) {
             return;
         }
-        keepaliveSubscribes.put(task.getPlatformServerId(), task);
+        PlatformKeepaliveTask previous = keepaliveSubscribes.put(task.getPlatformServerId(), task);
+        if (previous != null && previous != task) {
+            keepaliveTaskDelayQueue.remove(previous);
+        }
         keepaliveTaskDelayQueue.offer(task);
     }
 
