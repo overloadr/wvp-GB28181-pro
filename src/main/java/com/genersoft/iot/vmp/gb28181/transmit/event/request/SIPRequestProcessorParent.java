@@ -146,10 +146,16 @@ public abstract class SIPRequestProcessorParent {
 
 		ContentTypeHeader contentTypeHeader = SipFactory.getInstance().createHeaderFactory().createContentTypeHeader("APPLICATION", "SDP");
 
-		// 兼容国标中的使用编码@域名作为RequestURI的情况
-		SipURI sipURI = (SipURI)request.getRequestURI();
-		if (sipURI.getPort() == -1) {
-			sipURI = SipFactory.getInstance().createAddressFactory().createSipURI(platform.getServerGBId(),  IpPortUtil.concatenateIpAndPort(platform.getServerIp(), String.valueOf(platform.getServerPort())));
+		// 2xx 的 ACK 发给 Contact。级联时 Contact 必须是本级；用 INVITE 的 Request-URI 会指回上级，ACK 到不了这里
+		SipURI sipURI;
+		if (!ObjectUtils.isEmpty(platform.getDeviceIp()) && !ObjectUtils.isEmpty(platform.getDeviceGBId())) {
+			sipURI = SipFactory.getInstance().createAddressFactory().createSipURI(platform.getDeviceGBId(), platform.getDeviceIp());
+			sipURI.setPort(platform.getDevicePort());
+		} else {
+			sipURI = (SipURI) request.getRequestURI();
+			if (sipURI.getPort() == -1) {
+				sipURI = SipFactory.getInstance().createAddressFactory().createSipURI(platform.getServerGBId(), IpPortUtil.concatenateIpAndPort(platform.getServerIp(), String.valueOf(platform.getServerPort())));
+			}
 		}
 		ResponseAckExtraParam responseAckExtraParam = new ResponseAckExtraParam();
 		responseAckExtraParam.contentTypeHeader = contentTypeHeader;

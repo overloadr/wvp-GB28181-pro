@@ -189,6 +189,16 @@ public class InviteRequestProcessor extends SIPRequestProcessorParent implements
                         }
                         sendRtpItem.setStatus(1);
                         sendRtpItem.setCallId(finalInviteInfo.getCallId());
+                        // BYE 要带回这次会话的 tag。From tag 是上级 INVITE 的，To tag 是本级写到 200 上的
+                        try {
+                            if (request.getToHeader().getTag() == null) {
+                                request.getToHeader().setTag(SipUtils.getNewTag());
+                            }
+                        } catch (ParseException e) {
+                            log.error("[上级INVITE] 写入 To tag 失败: {}", e.getMessage());
+                        }
+                        sendRtpItem.setFromTag(request.getFromHeader().getTag());
+                        sendRtpItem.setToTag(request.getToHeader().getTag());
 
                         sendRtpItem.setPlayTypeByChannelDataType(channel.getDataType(), finalInviteInfo.getSessionName());
                         sendRtpItem.setServerId(streamInfo.getServerId());
@@ -565,6 +575,15 @@ public class InviteRequestProcessor extends SIPRequestProcessorParent implements
 
             sendRtpItem.setPlayType(InviteStreamType.BROADCAST);
             sendRtpItem.setCallId(callIdHeader.getCallId());
+            try {
+                if (request.getToHeader().getTag() == null) {
+                    request.getToHeader().setTag(SipUtils.getNewTag());
+                }
+            } catch (ParseException e) {
+                log.error("[语音喊话] 写入 To tag 失败: {}", e.getMessage());
+            }
+            sendRtpItem.setFromTag(request.getFromHeader().getTag());
+            sendRtpItem.setToTag(request.getToHeader().getTag());
             sendRtpItem.setStatus(1);
             sendRtpItem.setApp(broadcastCatch.getApp());
             sendRtpItem.setStream(broadcastCatch.getStream());
